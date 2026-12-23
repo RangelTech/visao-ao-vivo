@@ -8,13 +8,14 @@ VISAO_OCIOSO segundos). Sem ninguém, larga a conexão e a CPU fica livre.
 
 Variáveis: VISAO_PORTA (8000), VISAO_PROXY (ex.: http://visao-warp:1080, saída para o YouTube), VISAO_CAMS
 (ids separados por vírgula), VISAO_INTERVALO (s entre análises, 1.0), VISAO_OCIOSO (s, 60), VISAO_YOLO (pesos),
-VISAO_DEMOS (pasta com vídeos já processados, ex.: leitura de placa), VISAO_ATRASO (s, 8), VISAO_FPS (15), VISAO_HLS.
+VISAO_DEMOS (pasta com vídeos já processados, ex.: leitura de placa), VISAO_ATRASO (s, 8), VISAO_FPS (15), VISAO_HLS,
+VISAO_YT_COOKIES (cookies de uma conta logada, formato Netscape).
 
 Vídeo fluido: o YouTube entrega ~5 s de vídeo de uma vez e some por ~5 s. O painel guarda os quadros com o tempo da
 transmissão e toca num relógio fixo VISAO_ATRASO s atrás, com as caixas da IA deslizando entre um quadro-chave e outro,
 e o ffmpeg empacota em HLS (H.264) para o navegador. O MJPEG continua como reserva.
 """
-import asyncio, glob, json, os, subprocess, threading, time
+import asyncio, glob, json, os, shutil, subprocess, tempfile, threading, time
 from collections import deque
 
 import cv2
@@ -32,6 +33,7 @@ DEMOS = os.environ.get('VISAO_DEMOS', '/data/demos')
 ATRASO = float(os.environ.get('VISAO_ATRASO', '8'))  # s atrás do ao vivo: cobre o pedaço de ~5 s que o YouTube entrega de uma vez
 FPS = int(os.environ.get('VISAO_FPS', '15'))  # 15 divide os 30 quadros/s das transmissões: sem quadro repetido
 SAIDA = (854, 480)
+COOKIES = os.environ.get('VISAO_YT_COOKIES', '')  # sessão logada: o YouTube barra IP de datacenter ("não sou robô")
 HLS = os.environ.get('VISAO_HLS', os.path.join(os.environ.get('TMPDIR', '/tmp'), 'visao_hls'))
 if PROXY:  # o HLS do YouTube só abre do mesmo IP que resolveu o link: leitura também passa pelo proxy
     os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = f'http_proxy;{PROXY}'
@@ -73,6 +75,10 @@ def resolve(url):
     cmd = ['yt-dlp', '-q', '--no-warnings', '--js-runtimes', 'node', '-g', '-f', 'bv*[height<=720]/best[height<=720]/best']
     if PROXY:
         cmd += ['--proxy', PROXY]
+    if COOKIES and os.path.exists(COOKIES):  # cópia gravável: o yt-dlp regrava o arquivo e o original é só leitura
+        copia = os.path.join(tempfile.gettempdir(), f'yt_cookies_{threading.get_ident()}.txt')
+        shutil.copyfile(COOKIES, copia)
+        cmd += ['--cookies', copia]
     r = subprocess.run(cmd + [url], capture_output=True, text=True, timeout=120)
     linhas = [l for l in r.stdout.splitlines() if l.startswith('http')]
     if not linhas:
