@@ -20,13 +20,13 @@ jobs:
       - name: Teste de fumaca (sobe e responde /health e /api/modos)
         run: |
           V="${{ inputs.version }}"
-          docker run -d --name t -p 8000:8000 -e VISAO_CAMS=goiania "visao:${V}"
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/health && break; sleep 2; done
+          docker run -d --name fumaca -p 8000:8000 -e VISAO_CAMS=goiania "visao:${V}"
+          for i in $(seq 1 45); do curl -fs http://127.0.0.1:8000/health && break; sleep 2; done; docker logs fumaca | tail -20
           curl -fs http://127.0.0.1:8000/health
           curl -fs http://127.0.0.1:8000/api/modos | grep -q pessoas
           curl -fs http://127.0.0.1:8000/ | grep -q "Visão ao vivo"
-          docker exec t python -c "import cv2, torch, ultralytics, transformers; print(cv2.__version__, torch.__version__)"
-          docker rm -f t
+          docker exec fumaca python -c "import cv2, torch, ultralytics, transformers; print(cv2.__version__, torch.__version__)"
+          docker rm -f fumaca
       - name: Empacotar
         run: |
           V="${{ inputs.version }}"
