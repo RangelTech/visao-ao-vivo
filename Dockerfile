@@ -6,9 +6,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2
 # yt-dlp resolve os links do YouTube com um runtime de JavaScript
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /srv
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+ && python -c "import torch, torchvision; print(torch.__version__, torchvision.__version__)"
 # Pesos baixados no build: em produção nada é baixado na hora
 ENV HF_HOME=/srv/hf YOLO_CONFIG_DIR=/tmp HOME=/tmp
 RUN cd /srv/modelos && python -c "from ultralytics import YOLO; YOLO('yolo11n.pt')" \
