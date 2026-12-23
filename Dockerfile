@@ -17,6 +17,7 @@ RUN cd /srv/modelos && python -c "from ultralytics import YOLO; YOLO('yolo11n.pt
  && chmod -R a+rX /srv/hf /srv/modelos
 COPY app ./app
 ARG GIT_COMMIT=dev
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_DIR=/etc/ssl/certs
 ENV GIT_COMMIT=${GIT_COMMIT} PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 \
     VISAO_YOLO=/srv/modelos/yolo11n.pt VISAO_DEMOS=/data/demos VISAO_PORTA=8000 OMP_NUM_THREADS=2
 USER 10001
