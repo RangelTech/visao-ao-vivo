@@ -19,7 +19,7 @@ COPY app ./app
 ARG GIT_COMMIT=dev
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_DIR=/etc/ssl/certs
 ENV GIT_COMMIT=${GIT_COMMIT} PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 \
-    VISAO_YOLO=/srv/modelos/yolo11n.pt VISAO_DEMOS=/data/demos VISAO_PORTA=8000 OMP_NUM_THREADS=2
+    VISAO_YOLO=/srv/modelos/yolo11n.pt VISAO_DEMOS=/data/demos VISAO_PORTA=8000 OMP_NUM_THREADS=6
 USER 10001
 EXPOSE 8000
 CMD ["python", "-m", "app.painel"]

@@ -42,7 +42,7 @@ jobs:
                "artifact": {"type": "docker-archive", "asset": "image.tar.gz", "sha256": os.environ["ARCHIVE_SHA"], "image_id": os.environ["IMAGE_ID"], "tag": "visao:" + v},
                "built_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
                "healthcheck": {"path": "/health", "expect": 200, "timeout_s": 90, "port": 8000},
-               "env": {"required": []}, "resources": {"memory": "3g", "cpus": "3"}}
+               "env": {"required": []}, "resources": {"memory": "4g", "cpus": "6"}}
           json.dump(m, open("release-manifest.json", "w"), indent=2)
           PY
       - name: GitHub Release
