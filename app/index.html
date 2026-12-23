@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Visão ao vivo · Rangel Tech</title>
+<style>
+  :root { --bg:#09090b; --card:#111114; --line:#232329; --txt:#fafafa; --mut:#a1a1aa; --ok:#22c55e; --ac:#facc15; }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--txt); font:15px/1.4 "Segoe UI", Inter, system-ui, sans-serif; padding:32px; }
+  header { display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:24px; gap:16px; }
+  h1 { font-size:32px; font-weight:700; letter-spacing:-.02em; }
+  .sub { color:var(--mut); margin-top:4px; }
+  .total { display:flex; gap:24px; }
+  .total div { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:12px 20px; min-width:160px; }
+  .total b { display:block; font-size:28px; }
+  .total span { color:var(--mut); font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(440px,100%),1fr)); gap:24px; }
+  h2 { font-size:22px; font-weight:700; margin:48px 0 4px; letter-spacing:-.01em; }
+  .demo video { width:100%; display:block; background:#000; aspect-ratio:16/9; }
+  @media (max-width:640px) { body { padding:16px; } header { flex-direction:column; align-items:flex-start; } .total { gap:12px; } .total div { min-width:0; } h1 { font-size:26px; } }
+  .cam { background:var(--card); border:1px solid var(--line); border-radius:20px; overflow:hidden; }
+  .vid { position:relative; aspect-ratio:16/9; background:#000; }
+  .vid img { width:100%; height:100%; object-fit:cover; display:block; }
+  .pill { position:absolute; top:12px; left:12px; background:rgba(0,0,0,.65); backdrop-filter:blur(6px); border-radius:999px; padding:4px 12px; font-size:13px; display:flex; gap:8px; align-items:center; }
+  .pill i { width:8px; height:8px; border-radius:50%; background:#ef4444; animation:p 1.4s infinite; }
+  @keyframes p { 50% { opacity:.3 } }
+  .big { position:absolute; bottom:12px; left:12px; background:rgba(0,0,0,.65); backdrop-filter:blur(6px); border-radius:14px; padding:8px 16px; font-weight:700; font-size:20px; }
+  .info { padding:16px 20px 20px; }
+  .nome { font-weight:600; font-size:16px; }
+  .meta { color:var(--mut); font-size:13px; margin:2px 0 12px; display:flex; justify-content:space-between; }
+  .meta a { color:var(--mut); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { border:1px solid var(--line); background:transparent; color:var(--txt); border-radius:999px; padding:8px 14px; font:inherit; font-size:13px; cursor:pointer; transition:all .2s; }
+  .chip:hover { border-color:#52525b; }
+  .chip.on { background:var(--txt); color:#09090b; border-color:var(--txt); font-weight:600; }
+  svg { width:100%; height:36px; margin-top:12px; display:block; }
+  footer { color:var(--mut); font-size:12px; margin-top:24px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Visão ao vivo</h1>
+    <div class="sub">Câmeras públicas do mundo inteiro. Escolha o que a IA olha em cada uma.</div>
+  </div>
+  <div class="total">
+    <div><b id="tp">0</b><span>pessoas na tela agora</span></div>
+    <div><b id="tv">0</b><span>veículos na tela agora</span></div>
+  </div>
+</header>
+<div class="grid" id="grid"></div>
+<section id="demos" hidden><h2>Leitura de placa</h2><div class="sub">Vídeos processados pela mesma IA: a placa só entra na lista depois de ser lida igual três vezes.</div><div class="grid" id="dg" style="margin-top:24px"></div></section>
+<footer>Fontes: transmissões ao vivo públicas, abertas pelos próprios donos (link em cada câmera). A contagem é de quem aparece no quadro naquele instante. Rangel Tech · rangeltech.net</footer>
+<script>
+let MODOS = {};
+const grid = document.getElementById('grid');
+function spark(h) {
+  if (!h || h.length < 2) return '';
+  const mx = Math.max(...h, 1), w = 400, H = 36;
+  const pts = h.map((v, i) => `${(i / (h.length - 1)) * w},${H - (v / mx) * (H - 4) - 2}`).join(' ');
+  return `<svg viewBox="0 0 ${w} ${H}" preserveAspectRatio="none"><polyline fill="none" stroke="#facc15" stroke-width="2" points="${pts}"/></svg>`;
+}
+function card(c) {
+  const el = document.createElement('div'); el.className = 'cam'; el.id = 'c_' + c.id;
+  el.innerHTML = `<div class="vid"><img src="/mjpeg/${c.id}"><div class="pill"><i></i><span class="st">${c.status}</span></div><div class="big"></div></div>
+    <div class="info"><div class="nome">${c.nome}</div><div class="meta"><span class="ms"></span><a href="${c.url}" target="_blank">fonte</a></div>
+    <div class="chips">${Object.entries(MODOS).map(([k, v]) => `<button class="chip" data-m="${k}">${v}</button>`).join('')}</div><div class="sp"></div></div>`;
+  el.querySelectorAll('.chip').forEach(b => b.onclick = async () => { await fetch(`/api/cams/${c.id}/modo/${b.dataset.m}`, {method: 'POST'}); tick(); });
+  grid.appendChild(el); return el;
+}
+async function tick() {
+  const cams = await (await fetch('/api/cams')).json();
+  let tp = 0, tv = 0;
+  for (const c of cams) {
+    const el = document.getElementById('c_' + c.id) || card(c);
+    el.querySelector('.st').textContent = c.status;
+    el.querySelector('.big').textContent = c.rotulo || '…';
+    el.querySelector('.ms').textContent = c.ms ? `IA em ${c.ms} ms` : '';
+    el.querySelector('.sp').innerHTML = spark(c.hist);
+    el.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b.dataset.m === c.modo));
+    if (c.contagem != null) { if (c.modo === 'carros') tv += c.contagem; else if (c.modo !== 'avioes') tp += c.contagem; }
+  }
+  document.getElementById('tp').textContent = tp; document.getElementById('tv').textContent = tv;
+}
+(async () => { MODOS = await (await fetch('/api/modos')).json(); tick(); setInterval(tick, 1000);
+  const ds = await (await fetch('/api/demos')).json();
+  if (ds.length) { document.getElementById('demos').hidden = false;
+    document.getElementById('dg').innerHTML = ds.map(d => `<div class="cam demo"><video src="/demos/${d.arquivo}" muted loop playsinline controls preload="metadata"></video><div class="info"><div class="nome">${d.titulo}</div><div class="meta"><span>${d.texto}</span></div></div></div>`).join(''); }
+})();
+</script>
+</body>
+</html>

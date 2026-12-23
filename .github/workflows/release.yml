@@ -1,0 +1,53 @@
+name: Release
+# Publica a imagem + release-manifest. NAO faz deploy (so o vps_rt_infra implanta).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versao (ex.: v0.1.0)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build da imagem
+        run: |
+          V="${{ inputs.version }}"
+          docker build --build-arg GIT_COMMIT="${GITHUB_SHA::7}" -t "visao:${V}" .
+      - name: Teste de fumaca (sobe e responde /health e /api/modos)
+        run: |
+          V="${{ inputs.version }}"
+          docker run -d --name t -p 8000:8000 -e VISAO_CAMS=goiania "visao:${V}"
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/health && break; sleep 2; done
+          curl -fs http://127.0.0.1:8000/health
+          curl -fs http://127.0.0.1:8000/api/modos | grep -q pessoas
+          curl -fs http://127.0.0.1:8000/ | grep -q "Visão ao vivo"
+          docker exec t python -c "import cv2, torch, ultralytics, transformers; print(cv2.__version__, torch.__version__)"
+          docker rm -f t
+      - name: Empacotar
+        run: |
+          V="${{ inputs.version }}"
+          docker save "visao:${V}" | gzip -6 > image.tar.gz
+          echo "IMAGE_ID=sha256:$(gunzip -c image.tar.gz | tar -xO manifest.json | python3 -c "import sys,json,re;print(re.sub(r'^.*/','',json.load(sys.stdin)[0]['Config']).replace('.json',''))")" >> "$GITHUB_ENV"
+          echo "ARCHIVE_SHA=$(sha256sum image.tar.gz | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Manifesto
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          v = "${{ inputs.version }}"
+          m = {"schema": 1, "service": "visao", "repo": "RangelTech/visao-ao-vivo", "commit": os.environ["GITHUB_SHA"][:7], "version": v,
+               "artifact": {"type": "docker-archive", "asset": "image.tar.gz", "sha256": os.environ["ARCHIVE_SHA"], "image_id": os.environ["IMAGE_ID"], "tag": "visao:" + v},
+               "built_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "healthcheck": {"path": "/health", "expect": 200, "timeout_s": 90, "port": 8000},
+               "env": {"required": []}, "resources": {"memory": "3g", "cpus": "3"}}
+          json.dump(m, open("release-manifest.json", "w"), indent=2)
+          PY
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ inputs.version }}"
+          gh release create "$V" release-manifest.json image.tar.gz --title "$V" --notes "Artefato docker-archive. Deploy: somente vps_rt_infra." --target "${GITHUB_SHA}" || gh release upload "$V" release-manifest.json image.tar.gz --clobber

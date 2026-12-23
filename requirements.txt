@@ -1,0 +1,5 @@
+aiohttp>=3.9
+ultralytics>=8.3
+transformers>=4.50
+yt-dlp[default]
+numpy<2.3
