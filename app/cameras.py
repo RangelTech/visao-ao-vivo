@@ -4,10 +4,10 @@ CAMERAS = [
     dict(id='shibuya', nome='Tóquio · cruzamento de Shibuya', url='https://www.youtube.com/watch?v=dfVK7ld38Ys', modo='pessoas', imgsz=1280),
     dict(id='nyc', nome='Nova York · skyline do Brooklyn', url='https://www.youtube.com/watch?v=VGnFLdQW39A', modo='clima'),
     dict(id='goiania', nome='Goiânia · câmera da cidade', url='https://www.youtube.com/watch?v=UTcMIsu_caw', modo='clima'),
-    dict(id='bc', nome='Balneário Camboriú · Av. Atlântica', url='https://www.youtube.com/watch?v=UVAMEAzdEaI', modo='carros'),
-    dict(id='ponte', nome='Ponte da Amizade · fronteira BR/PY', url='https://www.youtube.com/watch?v=SoTSh9bKyaQ', modo='carros'),
+    dict(id='bc', nome='Balneário Camboriú · Av. Atlântica', url='https://www.youtube.com/watch?v=UVAMEAzdEaI', modo='carros', imgsz=960),
+    dict(id='ponte', nome='Ponte da Amizade · fronteira BR/PY', url='https://www.youtube.com/watch?v=SoTSh9bKyaQ', modo='carros', imgsz=960),
     dict(id='lax', nome='Los Angeles · aeroporto LAX', url='https://www.youtube.com/watch?v=n4I0d44oBEs', modo='avioes'),
-    dict(id='itajai', nome='Itajaí · viaduto BR-101', url='https://www.youtube.com/watch?v=NwbOe1Mb__M', modo='carros'),
+    dict(id='itajai', nome='Itajaí · viaduto BR-101', url='https://www.youtube.com/watch?v=NwbOe1Mb__M', modo='carros', imgsz=960),
     dict(id='dublin', nome='Dublin · EarthCam', url='https://www.youtube.com/watch?v=3nyPER2kzqk', modo='calor'),
     dict(id='vegas', nome='Las Vegas · Fremont Street', url='https://www.youtube.com/watch?v=ZvYvZLfPatQ', modo='pessoas'),
 ]
