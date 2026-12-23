@@ -2,7 +2,7 @@ FROM node:22-slim AS node
 
 FROM python:3.12-slim
 RUN useradd --system --uid 10001 --no-create-home app && mkdir -p /data /srv/modelos /srv/hf
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 ca-certificates ffmpeg && rm -rf /var/lib/apt/lists/*
 # yt-dlp resolve os links do YouTube com um runtime de JavaScript
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /srv

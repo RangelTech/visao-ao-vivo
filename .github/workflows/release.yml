@@ -26,6 +26,7 @@ jobs:
           curl -fs http://127.0.0.1:8000/api/modos | grep -q pessoas
           curl -fs http://127.0.0.1:8000/ | grep -q "Visão ao vivo"
           docker exec fumaca python -c "import cv2, torch, ultralytics, transformers; print(cv2.__version__, torch.__version__)"
+          docker exec fumaca ffmpeg -hide_banner -encoders | grep -q libx264
           docker rm -f fumaca
       - name: Empacotar
         run: |
