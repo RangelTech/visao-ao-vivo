@@ -192,7 +192,7 @@ class Cam:
                 cap = cv2.VideoCapture(resolve(self.url), cv2.CAP_FFMPEG)
                 if not cap.isOpened():
                     raise RuntimeError('não abriu a transmissão')
-                self.zera(); quer = None; n = 0
+                self.zera(); quer = None; n = 0; cheio = -9
                 fps = cap.get(cv2.CAP_PROP_FPS) or 30
                 while self.ativa():
                     ok, fr = cap.read()
@@ -206,7 +206,11 @@ class Cam:
                     h, w = fr.shape[:2]
                     if w > 1280:
                         fr = cv2.resize(fr, (1280, int(h * 1280 / w)))
-                    self.buf.append((pts, cv2.imencode('.jpg', fr, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()))
+                    grande = None  # tamanho cheio só a cada 0,4 s, para a IA; o que toca já vai no tamanho de saída
+                    if pts - cheio >= .4:
+                        cheio = pts; grande = cv2.imencode('.jpg', fr, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
+                    sai = cv2.imencode('.jpg', cv2.resize(fr, SAIDA, interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
+                    self.buf.append((pts, sai, grande))
                     self.estado['status'] = 'ao vivo'
                     piso = (self.relogio if self.relogio is not None else pts - ATRASO) - 2
                     while self.buf and (self.buf[0][0] < piso or pts - self.buf[0][0] > ATRASO + 20):
@@ -230,10 +234,10 @@ class Cam:
             novo = quadros[-1][0]
             base = self.relogio if self.relogio is not None else novo - ATRASO
             alvo = max(prox or 0, base + max(.5, 1.5 * self.lat))  # à frente do que toca, com folga do tempo que a IA leva
-            esc = next((q for q in quadros if q[0] >= alvo), None)
+            esc = next((q for q in quadros if q[0] >= alvo and q[2] is not None), None)
             if esc is None:
                 time.sleep(.1); continue
-            pts, jpg = esc
+            pts, _, jpg = esc
             t0 = time.time()
             img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
             m = MODOS[self.modo]; modo = self.modo
@@ -272,17 +276,17 @@ class Cam:
             self.estado['hist'] = list(self.hist)[-60:]
             self.estado['ms'] = int((time.time() - t0) * 1000)
             self.lat = .7 * self.lat + .3 * (time.time() - t0)
-            prox = pts + (INTERVALO if m['classes'] else max(INTERVALO, 3))
+            prox = pts + (INTERVALO if m['classes'] else max(INTERVALO, 15))  # clima muda devagar: poupa CPU
 
-    def chave_em(self, t):
-        """Quadro-chave mais novo até o instante t."""
-        return next((k for k in reversed(list(self.chaves)) if k['pts'] <= t + .5 / FPS), None)
+    def chave_em(self, t, desde=-1e9):
+        """Quadro-chave mais novo até o instante t (e depois do último corte de cena)."""
+        return next((k for k in reversed(list(self.chaves)) if desde <= k['pts'] <= t + .5 / FPS), None)
 
     def _ffmpeg(self, pasta):
         for f in glob.glob(os.path.join(pasta, '*')):
             os.remove(f)
         cmd = ['ffmpeg', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{SAIDA[0]}x{SAIDA[1]}', '-r', str(FPS),
-               '-i', '-', '-c:v', 'libx264', '-preset', 'superfast', '-tune', 'zerolatency', '-crf', '27', '-maxrate', '1200k',
+               '-i', '-', '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', '27', '-maxrate', '1200k',
                '-bufsize', '2400k', '-g', str(FPS * 2), '-keyint_min', str(FPS * 2), '-sc_threshold', '0', '-pix_fmt', 'yuv420p',
                '-f', 'hls', '-hls_time', '2', '-hls_list_size', '6', '-hls_flags', 'delete_segments+independent_segments+omit_endlist',
                '-hls_segment_filename', os.path.join(pasta, 's%06d.ts'), os.path.join(pasta, 'index.m3u8')]
@@ -291,13 +295,13 @@ class Cam:
     def tocar(self):
         pasta = os.path.join(HLS, self.id); os.makedirs(pasta, exist_ok=True)
         proc = None; quadro = None; ger = -1; passo = 1 / FPS; prox = time.time(); n = 0
-        cinzas = deque(maxlen=FPS * 4); base = None; cx = np.zeros((0, 4), np.float32); ult = None
+        cinzas = deque(maxlen=FPS * 4); base = None; cx = np.zeros((0, 4), np.float32); ult = None; corte = -1e9
         while True:
             if not self.ativa():
                 if proc:
                     proc.stdin.close(); proc.terminate(); proc = None
                 self.relogio = None; self.exibe = None; self.video = False; quadro = None
-                cinzas.clear(); base = None; ult = None
+                cinzas.clear(); base = None; ult = None; corte = -1e9
                 time.sleep(.5); prox = time.time(); continue
             if ger != self.geracao:
                 ger, self.relogio = self.geracao, None
@@ -319,9 +323,11 @@ class Cam:
                     esc = q
                 if esc is not None and esc[0] != ult:
                     ult = esc[0]
-                    img = cv2.resize(cv2.imdecode(np.frombuffer(esc[1], np.uint8), cv2.IMREAD_COLOR), SAIDA)
+                    img = cv2.imdecode(np.frombuffer(esc[1], np.uint8), cv2.IMREAD_COLOR)
                     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-                    k0 = self.chave_em(esc[0])
+                    if cinzas and cv2.absdiff(cv2.resize(g, (107, 60)), cv2.resize(cinzas[-1][1], (107, 60))).mean() > 35:
+                        corte = esc[0]; cinzas.clear()  # a transmissão trocou de câmera: caixas antigas não valem mais
+                    k0 = self.chave_em(esc[0], corte)
                     if k0 is not None and k0 is not base:
                         # quadro-chave novo: caixas do instante dele, levadas pelo fluxo até o quadro que vai sair agora
                         base, cx = k0, k0['caixas']
@@ -337,7 +343,8 @@ class Cam:
                         if k0.get('calor') is not None:
                             img = cv2.addWeighted(img, .65, k0['calor'], .35, 0)
                         cor = CORES.get(k0['modo'], (255, 255, 255))
-                        for x1, y1, x2, y2 in (cx * [SAIDA[0], SAIDA[1], SAIDA[0], SAIDA[1]]).astype(int):
+                        velha = esc[0] - k0['pts'] > 4  # o fluxo segura uns segundos; além disso a caixa mais engana que ajuda
+                        for x1, y1, x2, y2 in ([] if velha else (cx * [SAIDA[0], SAIDA[1], SAIDA[0], SAIDA[1]]).astype(int)):
                             cv2.rectangle(img, (x1, y1), (x2, y2), cor, 1 if y2 - y1 < 28 else 2, cv2.LINE_AA)
                         self.exibe = dict(contagem=k0['contagem'], rotulo=k0['rotulo'])
                     quadro = img
