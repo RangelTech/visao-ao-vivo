@@ -12,7 +12,7 @@ VISAO_DEMOS (pasta com vídeos já processados, ex.: leitura de placa), VISAO_AT
 VISAO_YT_COOKIES (cookies de uma conta logada, formato Netscape).
 
 Vídeo fluido: o YouTube entrega ~5 s de vídeo de uma vez e some por ~5 s. O painel guarda os quadros com o tempo da
-transmissão e toca num relógio fixo VISAO_ATRASO s atrás, com as caixas da IA deslizando entre um quadro-chave e outro,
+transmissão e toca num relógio fixo VISAO_ATRASO s atrás, com as caixas da IA seguindo o movimento (fluxo óptico) entre um quadro-chave e outro,
 e o ffmpeg empacota em HLS (H.264) para o navegador. O MJPEG continua como reserva.
 """
 import asyncio, glob, json, os, shutil, subprocess, tempfile, threading, time
@@ -86,26 +86,81 @@ def resolve(url):
     return linhas[0]
 
 
-def _casa(a, b):
-    """Liga cada caixa de a à caixa mais próxima de b (centro), dentro de um limite proporcional ao tamanho."""
-    pares, usados = [], set()
-    if len(a) == 0 or len(b) == 0:
-        return pares
-    ca = (a[:, :2] + a[:, 2:]) / 2; cb = (b[:, :2] + b[:, 2:]) / 2
-    d = np.linalg.norm(ca[:, None] - cb[None], axis=2)
-    lim = np.maximum(np.hypot(a[:, 2] - a[:, 0], a[:, 3] - a[:, 1]) * 1.5, .04)
-    for i, j in sorted(((i, j) for i in range(len(a)) for j in range(len(b))), key=lambda ij: d[ij]):
-        if d[i, j] > lim[i]:
-            break
-        if i in usados or ('b', j) in usados:
-            continue
-        usados.add(i); usados.add(('b', j)); pares.append((i, j))
-    return pares
+def _recortes(w, h, m, n, sobra=.25):
+    """Pedaços de uma grade m x n, cada um 25% maior que a casa para quem está na divisa caber inteiro em algum."""
+    if m * n == 1:
+        return [(0, 0, w, h)]
+    tw, th = min(w, int(w / m * (1 + sobra))), min(h, int(h / n * (1 + sobra)))
+    return [(max(0, min(int(i * w / m - (tw - w / m) / 2), w - tw)), max(0, min(int(j * h / n - (th - h / n) / 2), h - th)), tw, th)
+            for i in range(m) for j in range(n)]
+
+
+def detectar(img, classes, grade=(1, 1), conf=.2, ignora=()):
+    """YOLO por pedaços (todos num lote) e junção: NMS e, entre duas caixas em que a menor está quase toda dentro da
+    maior (pessoa cortada na borda de um pedaço), fica a de maior nota. Devolve caixas em frações da imagem."""
+    h, w = img.shape[:2]
+    rc = _recortes(w, h, *grade)
+    with _yolo_lock:
+        rs = yolo().predict([img[y:y + th, x:x + tw] for x, y, tw, th in rc], classes=classes, conf=conf, imgsz=640, verbose=False)
+    bx, sc = [], []
+    for (x, y, _, _), r in zip(rc, rs):
+        if r.boxes is not None and len(r.boxes):
+            b = r.boxes.xyxy.cpu().numpy() + [x, y, x, y]
+            bx.append(b); sc.append(r.boxes.conf.cpu().numpy())
+    if not bx:
+        return np.zeros((0, 4), np.float32)
+    b = np.concatenate(bx); s = np.concatenate(sc)
+    if len(rc) > 1:
+        keep = cv2.dnn.NMSBoxes([[float(a), float(c), float(d - a), float(e - c)] for a, c, d, e in b], s.tolist(), conf, .45)
+        idx = np.array(keep).reshape(-1)
+        b, s = b[idx], s[idx]
+        ordem = np.argsort(-s); fica = []
+        area = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+        for i in ordem:
+            ok = True
+            for j in fica:
+                iw = min(b[i, 2], b[j, 2]) - max(b[i, 0], b[j, 0]); ih = min(b[i, 3], b[j, 3]) - max(b[i, 1], b[j, 1])
+                if iw > 0 and ih > 0 and iw * ih / max(min(area[i], area[j]), 1) > .7:
+                    ok = False; break
+            if ok:
+                fica.append(i)
+        b = b[fica]
+    b = (b / [w, h, w, h]).astype(np.float32)
+    if ignora and len(b):
+        cx = (b[:, 0] + b[:, 2]) / 2; cy = (b[:, 1] + b[:, 3]) / 2
+        fora = np.ones(len(b), bool)
+        for x1, y1, x2, y2 in ignora:
+            fora &= ~((cx >= x1) & (cx <= x2) & (cy >= y1) & (cy <= y2))
+        b = b[fora]
+    return b
+
+
+def seguir(cx, g0, g1):
+    """Leva as caixas (frações) do quadro cinza g0 ao g1 pelo fluxo óptico (Lucas-Kanade): 9 pontos no miolo de cada
+    caixa, a caixa anda a mediana do que os pontos andaram. Caixa sem ponto achado fica onde estava."""
+    if len(cx) == 0:
+        return cx
+    h, w = g0.shape
+    px = cx * [w, h, w, h]
+    f = np.array([.3, .5, .7], np.float32)
+    xs = px[:, 0:1] + (px[:, 2:3] - px[:, 0:1]) * f; ys = px[:, 1:2] + (px[:, 3:4] - px[:, 1:2]) * f
+    pts = np.stack([np.repeat(xs, 3, 1), np.tile(ys, (1, 3))], 2).reshape(-1, 1, 2).astype(np.float32)
+    nov, st, _ = cv2.calcOpticalFlowPyrLK(g0, g1, pts, None, winSize=(15, 15), maxLevel=3)
+    d = (nov - pts).reshape(len(cx), 9, 2); st = st.reshape(len(cx), 9).astype(bool)
+    out = px.copy()
+    for i in range(len(cx)):
+        if st[i].any():
+            dx, dy = np.median(d[i][st[i]], 0)
+            out[i] += [dx, dy, dx, dy]
+    out /= [w, h, w, h]
+    cxm = (out[:, 0] + out[:, 2]) / 2; cym = (out[:, 1] + out[:, 3]) / 2
+    return out[(cxm > 0) & (cxm < 1) & (cym > 0) & (cym < 1)].astype(np.float32)
 
 
 class Cam:
     """Três threads: ler (guarda quadros com o tempo da transmissão), analisar (IA em quadros-chave à frente do que
-    está tocando) e tocar (relógio fixo, ATRASO s atrás do ao vivo, caixas interpoladas, sai em HLS pelo ffmpeg)."""
+    está tocando) e tocar (relógio fixo, ATRASO s atrás do ao vivo, sai em HLS pelo ffmpeg). Cada quadro-chave traz as
+    caixas daquele instante; entre um e outro, as caixas seguem o movimento da imagem pelo fluxo óptico."""
 
     def __init__(self, c):
         self.__dict__.update(c)
@@ -114,7 +169,7 @@ class Cam:
         self.estado = dict(status='parada', contagem=None, rotulo='', hist=[])
         self.calor = None; self.hist = deque(maxlen=120)
         self.buf = deque(); self.chaves = deque(maxlen=90); self.geracao = 0
-        self.relogio = None; self.exibe = None; self.video = False
+        self.relogio = None; self.exibe = None; self.video = False; self.lat = 1.0
         threading.Thread(target=self.ler, daemon=True).start()
         threading.Thread(target=self.analisar, daemon=True).start()
         threading.Thread(target=self.tocar, daemon=True).start()
@@ -174,23 +229,20 @@ class Cam:
             quadros = list(self.buf)
             novo = quadros[-1][0]
             base = self.relogio if self.relogio is not None else novo - ATRASO
-            alvo = max(prox or 0, base + .4)  # sempre à frente do que está tocando
+            alvo = max(prox or 0, base + max(.5, 1.5 * self.lat))  # à frente do que toca, com folga do tempo que a IA leva
             esc = next((q for q in quadros if q[0] >= alvo), None)
             if esc is None:
                 time.sleep(.1); continue
             pts, jpg = esc
             t0 = time.time()
             img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
-            h, w = img.shape[:2]
             m = MODOS[self.modo]; modo = self.modo
             chave = dict(pts=pts, modo=modo, caixas=np.zeros((0, 4), np.float32), calor=None, contagem=None, rotulo='')
             try:
                 if m['classes']:
-                    with _yolo_lock:
-                        r = yolo().predict(img, classes=m['classes'], conf=.2, imgsz=getattr(self, 'imgsz', 640), verbose=False)[0]
-                    cx = r.boxes.xyxy.cpu().numpy() if r.boxes is not None else np.zeros((0, 4))
-                    n = len(cx)
-                    chave['caixas'] = (cx / [w, h, w, h]).astype(np.float32) if n else chave['caixas']
+                    chave['caixas'] = detectar(img, m['classes'], getattr(self, 'grade', (1, 1)), getattr(self, 'conf', .2),
+                                               getattr(self, 'ignora', ()))
+                    n = len(chave['caixas'])
                     if modo == 'calor':
                         if self.calor is None:
                             self.calor = np.zeros((SAIDA[1] // 2, SAIDA[0] // 2), np.float32)
@@ -219,24 +271,12 @@ class Cam:
                 self.chaves.append(chave)
             self.estado['hist'] = list(self.hist)[-60:]
             self.estado['ms'] = int((time.time() - t0) * 1000)
+            self.lat = .7 * self.lat + .3 * (time.time() - t0)
             prox = pts + (INTERVALO if m['classes'] else max(INTERVALO, 3))
 
-    def caixas_em(self, t):
-        """Caixas no instante t: entre dois quadros-chave, cada caixa desliza da posição antiga para a nova."""
-        ch = list(self.chaves)
-        k0 = next((k for k in reversed(ch) if k['pts'] <= t), None)
-        if k0 is None:
-            return None, np.zeros((0, 4), np.float32)
-        k1 = next((k for k in ch if k['pts'] > t), None)
-        if k1 is None or k1['modo'] != k0['modo']:
-            return k0, k0['caixas']
-        a = (t - k0['pts']) / max(k1['pts'] - k0['pts'], 1e-3)
-        A, B = k0['caixas'], k1['caixas']
-        pares = _casa(A, B)
-        fora_a = set(range(len(A))) - {i for i, _ in pares}; fora_b = set(range(len(B))) - {j for _, j in pares}
-        out = [A[i] * (1 - a) + B[j] * a for i, j in pares]
-        out += [A[i] for i in fora_a] if a < .5 else [B[j] for j in fora_b]
-        return k0, np.array(out, np.float32).reshape(-1, 4)
+    def chave_em(self, t):
+        """Quadro-chave mais novo até o instante t."""
+        return next((k for k in reversed(list(self.chaves)) if k['pts'] <= t + .5 / FPS), None)
 
     def _ffmpeg(self, pasta):
         for f in glob.glob(os.path.join(pasta, '*')):
@@ -251,11 +291,13 @@ class Cam:
     def tocar(self):
         pasta = os.path.join(HLS, self.id); os.makedirs(pasta, exist_ok=True)
         proc = None; quadro = None; ger = -1; passo = 1 / FPS; prox = time.time(); n = 0
+        cinzas = deque(maxlen=FPS * 4); base = None; cx = np.zeros((0, 4), np.float32); ult = None
         while True:
             if not self.ativa():
                 if proc:
                     proc.stdin.close(); proc.terminate(); proc = None
                 self.relogio = None; self.exibe = None; self.video = False; quadro = None
+                cinzas.clear(); base = None; ult = None
                 time.sleep(.5); prox = time.time(); continue
             if ger != self.geracao:
                 ger, self.relogio = self.geracao, None
@@ -275,15 +317,28 @@ class Cam:
                     if q[0] > self.relogio + passo / 2:
                         break
                     esc = q
-                if esc is not None:
+                if esc is not None and esc[0] != ult:
+                    ult = esc[0]
                     img = cv2.resize(cv2.imdecode(np.frombuffer(esc[1], np.uint8), cv2.IMREAD_COLOR), SAIDA)
-                    k0, cx = self.caixas_em(self.relogio)
+                    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                    k0 = self.chave_em(esc[0])
+                    if k0 is not None and k0 is not base:
+                        # quadro-chave novo: caixas do instante dele, levadas pelo fluxo até o quadro que vai sair agora
+                        base, cx = k0, k0['caixas']
+                        hist = [c for c in cinzas if c[0] >= k0['pts'] - .5 / FPS]
+                        for (_, a), (_, b) in zip(hist, hist[1:] + [(esc[0], g)]):
+                            cx = seguir(cx, a, b)
+                    elif base is not None and cinzas:
+                        cx = seguir(cx, cinzas[-1][1], g)
+                    cinzas.append((esc[0], g))
+                    if k0 is None:
+                        base, cx = None, np.zeros((0, 4), np.float32)
                     if k0 is not None:
                         if k0.get('calor') is not None:
                             img = cv2.addWeighted(img, .65, k0['calor'], .35, 0)
                         cor = CORES.get(k0['modo'], (255, 255, 255))
                         for x1, y1, x2, y2 in (cx * [SAIDA[0], SAIDA[1], SAIDA[0], SAIDA[1]]).astype(int):
-                            cv2.rectangle(img, (x1, y1), (x2, y2), cor, 2, cv2.LINE_AA)
+                            cv2.rectangle(img, (x1, y1), (x2, y2), cor, 1 if y2 - y1 < 28 else 2, cv2.LINE_AA)
                         self.exibe = dict(contagem=k0['contagem'], rotulo=k0['rotulo'])
                     quadro = img
             if quadro is None:
