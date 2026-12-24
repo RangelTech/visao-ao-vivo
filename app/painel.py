@@ -325,7 +325,10 @@ class Cam:
                     ult = esc[0]
                     img = cv2.imdecode(np.frombuffer(esc[1], np.uint8), cv2.IMREAD_COLOR)
                     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-                    if cinzas and cv2.absdiff(cv2.resize(g, (107, 60)), cv2.resize(cinzas[-1][1], (107, 60))).mean() > 35:
+                    mini = cv2.resize(g, (107, 60))
+                    dif = lambda i: cv2.absdiff(mini, cv2.resize(cinzas[i][1], (107, 60))).mean()
+                    # troca seca ou com zoom/fusão (meio segundo); câmera parada fica abaixo de 7 (medido em Shibuya)
+                    if cinzas and (dif(-1) > 20 or (len(cinzas) >= 8 and dif(-8) > 20)):
                         corte = esc[0]; cinzas.clear()  # a transmissão trocou de câmera: caixas antigas não valem mais
                     k0 = self.chave_em(esc[0], corte)
                     if k0 is not None and k0 is not base:
